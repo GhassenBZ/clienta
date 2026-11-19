@@ -2,17 +2,18 @@
 
 ## Application
 
-This branch packages the official Vikunja v2.8.0 browser frontend and API as separate deployment bundles. The frontend bundle contains the static browser assets, a pinned Nginx RPM, and Nginx configuration for a multi-AZ frontend Auto Scaling group in private application subnets; the Vikunja API runs in a separate multi-AZ backend Auto Scaling group. Account, project, and task records persist in MySQL on RDS. The backend first-boot seeder creates four real demo accounts, three shared projects, and 44 dated tasks with Kanban buckets, labels, assignments, and comments.
+This branch packages the official Vikunja v2.8.0 browser frontend and API as separate deployment bundles. The frontend bundle contains the static browser assets, a pinned Nginx RPM, and Nginx configuration for a multi-AZ frontend Auto Scaling group in private frontend subnets; the Vikunja API runs in a separate multi-AZ backend Auto Scaling group in private backend subnets. Account, project, and task records persist in MySQL on RDS. The backend first-boot seeder creates four real demo accounts, three shared projects, and 44 dated tasks with Kanban buckets, labels, assignments, and comments.
 
 ## Network and data path
 
 The VPC uses `10.0.0.0/16` in `us-east-1` with two Availability Zones:
 
 - public subnets: `10.0.1.0/24`, `10.0.2.0/24`;
-- private application subnets: `10.0.11.0/24`, `10.0.12.0/24`;
+- private frontend subnets: `10.0.11.0/24`, `10.0.12.0/24`;
+- private backend subnets: `10.0.31.0/24`, `10.0.32.0/24`;
 - private data subnets: `10.0.21.0/24`, `10.0.22.0/24`.
 
-The public Application Load Balancer accepts HTTP on port 80. It forwards ordinary browser paths to the frontend target group on port 80, and routes `/api/*`, `/dav*`, and `/.well-known/caldav*` to the private backend target group on port 8080. The frontend build leaves `window.API_URL` empty so browser API calls remain same-origin and are routed by the ALB. Frontend and backend health checks use `/health` and `/api/v1/info`, respectively. The RDS security group allows MySQL only from the backend security group. The S3 gateway endpoint lets the instances download their respective bundles and private runtime configuration without a NAT gateway.
+The public Application Load Balancer accepts HTTP on port 80 and forwards ordinary browser paths to the frontend target group on port 80. The browser frontend calls the same origin; frontend Nginx proxies `/api/*`, `/dav*`, and `/.well-known/caldav*` to a private internal Application Load Balancer on port 8080. The internal ALB load-balances those requests across the backend ASG in the private backend subnets. Frontend and backend health checks use `/health` and `/api/v1/info`, respectively. The RDS security group allows MySQL only from the backend security group. The S3 gateway endpoint lets instances in both private tiers download their bundles and runtime configuration without a NAT gateway.
 
 ## Current implementation
 
@@ -28,7 +29,7 @@ Terraform creates:
 
 The S3 bucket contains separately packaged frontend and backend bundles plus a JSON runtime configuration. The bucket policy and S3 endpoint restrict EC2 `GetObject` access to those three objects. The runtime configuration contains the RDS password and a stable Vikunja signing secret; backend instances download it at boot, so neither value is embedded in the repository or user data. Terraform state and the S3 object remain sensitive and must be kept private.
 
-Frontend instances install the bundled Nginx RPM, copy the static assets, and run Nginx under systemd with SPA fallback and a `/health` endpoint. Backend instances run the Vikunja server and a systemd oneshot seeder that uses the CLI and API to create demo accounts with public, disposable credentials and shared projects. Public registration is enabled. The seeder checks existing records to avoid duplicating data when instances are replaced but RDS remains.
+Frontend instances install the bundled Nginx RPM, copy the static assets, and run Nginx under systemd with SPA fallback, `/health`, and `/api/*`/CalDAV proxy locations for the internal ALB. Backend instances run the Vikunja server and a systemd oneshot seeder that uses the CLI and API to create demo accounts with public, disposable credentials and shared projects. Public registration is enabled. The seeder checks existing records to avoid duplicating data when instances are replaced but RDS remains.
 
 ## Limits and remaining work
 
