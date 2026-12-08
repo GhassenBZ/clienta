@@ -21,7 +21,7 @@ The three shared projects are **Office Move**, **Product Launch**, and **Team Re
 
 ## Package and deploy
 
-The package script requires Windows PowerShell, `tar.exe`, Go 1.27 or newer, Node.js 24 or newer, pnpm 12.16.1, and workstation internet access. It verifies checksums for the official Vikunja v2.8.0 server release, source archive, and Nginx 1.28.2 RPM, patches and rebuilds the Linux AMD64 Vikunja backend for EC2 instance-role S3 credentials, builds the frontend, and creates separate frontend and backend bundles in `build\`.
+The package script requires Windows PowerShell, `tar.exe`, Go 1.27 or newer, Node.js 24 or newer, pnpm 12.16.1, and workstation internet access. It verifies checksums for the official Vikunja v2.8.0 server release, source archive, Nginx 1.28.2 RPM, and CloudWatch Agent RPM; patches and rebuilds the Linux AMD64 Vikunja backend for EC2 instance-role S3 credentials; builds the frontend; and creates separate frontend/backend bundles plus the CloudWatch Agent artifact in `build\`.
 
 Configure the AWS Academy credentials in the AWS CLI profile, then run these commands from the repository root:
 
@@ -47,11 +47,12 @@ terraform -chdir=infra output -raw alb_dns_name
 
 - Public HTTP Application Load Balancer in two public subnets.
 - Separate frontend and backend EC2 Auto Scaling groups, each spanning two Availability Zones, with a minimum and desired capacity of two and a maximum of four.
-- Frontend instances run in private frontend subnets and backend instances run in private backend subnets. Instances have no public IP. The public ALB sends static traffic to frontend instances, and frontend Nginx proxies `/api/*`, `/dav*`, and CalDAV paths to an internal ALB. The internal ALB distributes API traffic to the backend ASG.
-- The public ALB serves the frontend by default. Frontend Nginx proxies `/api/*`, `/dav*`, and `/.well-known/caldav*` to a private internal ALB, which routes traffic to the backend ASG.
+- Frontend instances run in private frontend subnets and backend instances run in private backend subnets. Instances have no public IP. The public ALB forwards every path to frontend Nginx, which proxies `/api/*`, `/dav*`, and CalDAV paths through the internal ALB to the backend ASG. There is no public API bypass or fixed-response rule.
 - CPU target-tracking policies scale each ASG toward 60% average utilization. Launch-template changes use rolling instance refreshes. Terraform creates ASGs without waiting for instance capacity because AWS Academy may block the ASG service-linked-role validation even when console ASGs succeed.
 - Private MySQL 8.0 RDS in the data subnets.
-- A private, encrypted S3 bucket stores separate frontend/backend bundles and the runtime configuration. The existing `LabInstanceProfile` can download only those objects through the S3 gateway endpoint; no custom IAM role or NAT gateway is created.
+- Private, encrypted S3 buckets store separate frontend/backend bundles, the runtime configuration, and the CloudWatch Agent RPM; the versioned upload bucket stores Vikunja files. The existing `LabInstanceProfile` can download only the required artifact objects through the S3 gateway endpoint; no custom IAM role or NAT gateway is created.
+- The CloudWatch Agent ships Nginx, bootstrap, cloud-init, Vikunja, and seed-service logs to private CloudWatch Logs groups. Confirm `LabInstanceProfile` write permissions and actual log arrival after deployment.
+- Terraform configures two frontend/backend ASG CPU alarms and two API-triggerable public/internal ALB 4xx alarms, plus a dashboard. Use `scripts\trigger-l6-alarms.ps1` to demonstrate the two ALB alarms entering `ALARM` and recovering without SSH. Security groups restrict traffic to required tier ports, subnet CIDRs, and the S3 prefix list; see [L6 operations](docs/l6-operations.md).
 - The database password and a derived JWT secret are stored in the private S3 runtime configuration, not in the repository or EC2 user data. The EC2 instance downloads that configuration at boot.
 - The backend ALB health check uses Vikunja's unauthenticated `/api/v1/info` endpoint; the frontend health check uses `/health`.
 
@@ -96,5 +97,11 @@ Restore the upload files back into the upload bucket and update the Vikunja runt
 - `vikunja\` - demo seed script and database-backed sample data.
 - `infra\` - Terraform configuration and AWS modules.
 - `scripts\` - release packaging and deployment helpers.
+- `scripts\audit_l6.py` - read-only Boto3 audit of tagged security groups, alarms, and log arrival.
+- `scripts\run-l6-audit.ps1` - runs the Boto3 audit and saves/displays its JSON report.
+- `scripts\export-l6-security-groups.ps1` - exports actual ingress and egress rules for project security groups.
+- `scripts\collect-l6-diagnostics.ps1` - retrieves recent errors or matching frontend request traces for review.
+- `scripts\trigger-l6-alarms.ps1` - triggers and observes both ALB 4xx alarms using a real API 404, without SSH.
+- `docs\l6-operations.md` - L6 controls, rule rationale, verification steps, and known constraints.
 
 Terraform uses fixed project names, `us-east-1`, the existing `LabInstanceProfile`, and the repository's configured network ranges. No AWS credentials, Terraform state, plan files, or downloaded release binaries belong in Git.

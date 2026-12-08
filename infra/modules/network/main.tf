@@ -2,6 +2,10 @@ data "aws_availability_zones" "available" {
   state = "available"
 }
 
+data "aws_prefix_list" "s3" {
+  name = "com.amazonaws.us-east-1.s3"
+}
+
 resource "aws_vpc" "main" {
   cidr_block           = "10.0.0.0/16"
   enable_dns_support   = true
@@ -46,9 +50,9 @@ resource "aws_subnet" "private_app" {
   map_public_ip_on_launch = false
 
   tags = {
-    Name    = "vikunja-frontend-app-${count.index + 1}"
+    Name    = "vikunja-app-${count.index + 1}"
     Project = "vikunja"
-    Tier    = "private-frontend"
+    Tier    = "private-app"
   }
 }
 
@@ -103,20 +107,20 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-resource "aws_route_table" "private_frontend" {
+resource "aws_route_table" "private_app" {
   vpc_id = aws_vpc.main.id
 
   tags = {
-    Name    = "vikunja-private-frontend-rt"
+    Name    = "vikunja-private-app-rt"
     Project = "vikunja"
   }
 }
 
-resource "aws_route_table_association" "private_frontend" {
+resource "aws_route_table_association" "private_app" {
   count = length(aws_subnet.private_app)
 
   subnet_id      = aws_subnet.private_app[count.index].id
-  route_table_id = aws_route_table.private_frontend.id
+  route_table_id = aws_route_table.private_app.id
 }
 
 resource "aws_route_table" "private_backend" {
@@ -139,7 +143,7 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.main.id
   service_name      = "com.amazonaws.us-east-1.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = [aws_route_table.public.id, aws_route_table.private_frontend.id, aws_route_table.private_backend.id]
+  route_table_ids   = [aws_route_table.public.id, aws_route_table.private_app.id, aws_route_table.private_backend.id]
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -150,6 +154,7 @@ resource "aws_vpc_endpoint" "s3" {
         Resource = [
           "${var.artifact_bucket_arn}/vikunja-frontend.tar.gz",
           "${var.artifact_bucket_arn}/vikunja-backend.tar.gz",
+          "${var.artifact_bucket_arn}/amazon-cloudwatch-agent.rpm",
           "${var.artifact_bucket_arn}/vikunja-runtime.json",
         ]
       },
@@ -172,6 +177,43 @@ resource "aws_vpc_endpoint" "s3" {
   }
 }
 
+resource "aws_security_group" "cloudwatch_logs_endpoint" {
+  name        = "vikunja-cloudwatch-logs-endpoint-sg"
+  description = "HTTPS access to the private CloudWatch Logs endpoint"
+  vpc_id      = aws_vpc.main.id
+  egress      = []
+
+  ingress {
+    description = "Allow CloudWatch Agent HTTPS from frontend and backend subnets"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = concat(
+      aws_subnet.private_app[*].cidr_block,
+      aws_subnet.private_backend[*].cidr_block
+    )
+  }
+
+  tags = {
+    Name    = "vikunja-cloudwatch-logs-endpoint-sg"
+    Project = "vikunja"
+  }
+}
+
+resource "aws_vpc_endpoint" "cloudwatch_logs" {
+  vpc_id              = aws_vpc.main.id
+  service_name        = "com.amazonaws.us-east-1.logs"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = aws_subnet.private_app[*].id
+  security_group_ids  = [aws_security_group.cloudwatch_logs_endpoint.id]
+  private_dns_enabled = true
+
+  tags = {
+    Name    = "vikunja-cloudwatch-logs-endpoint"
+    Project = "vikunja"
+  }
+}
+
 resource "aws_security_group" "alb" {
   name        = "vikunja-alb-sg"
   description = "Public ALB security group"
@@ -185,10 +227,11 @@ resource "aws_security_group" "alb" {
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    description = "Forward HTTP only to frontend subnet addresses"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = aws_subnet.private_app[*].cidr_block
   }
 
   tags = {
@@ -203,18 +246,19 @@ resource "aws_security_group" "internal_alb" {
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description = "Allow API traffic from private frontend subnets"
+    description = "Accept API requests from the frontend application subnets"
     from_port   = 8080
     to_port     = 8080
     protocol    = "tcp"
-    cidr_blocks = ["10.0.11.0/24", "10.0.12.0/24"]
+    cidr_blocks = aws_subnet.private_app[*].cidr_block
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    description = "Forward API requests only to backend subnet addresses"
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = aws_subnet.private_backend[*].cidr_block
   }
 
   tags = {
@@ -261,19 +305,6 @@ resource "aws_lb_target_group" "frontend" {
   }
 }
 
-resource "aws_lb" "internal" {
-  name               = "vikunja-internal-alb"
-  internal           = true
-  load_balancer_type = "application"
-  security_groups    = [aws_security_group.internal_alb.id]
-  subnets            = aws_subnet.private_app[*].id
-
-  tags = {
-    Name    = "vikunja-internal-alb"
-    Project = "vikunja"
-  }
-}
-
 resource "aws_lb_target_group" "backend" {
   name        = "vikunja-backend-tg"
   port        = 8080
@@ -299,6 +330,30 @@ resource "aws_lb_target_group" "backend" {
   }
 }
 
+resource "aws_lb" "internal" {
+  name               = "vikunja-internal-alb"
+  internal           = true
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.internal_alb.id]
+  subnets            = aws_subnet.private_app[*].id
+
+  tags = {
+    Name    = "vikunja-internal-alb"
+    Project = "vikunja"
+  }
+}
+
+resource "aws_lb_listener" "internal" {
+  load_balancer_arn = aws_lb.internal.arn
+  port              = 8080
+  protocol          = "HTTP"
+
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.backend.arn
+  }
+}
+
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.main.arn
   port              = 80
@@ -312,34 +367,5 @@ resource "aws_lb_listener" "http" {
   tags = {
     Name    = "vikunja-http-listener"
     Project = "vikunja"
-  }
-}
-
-resource "aws_lb_listener_rule" "backend_api" {
-  listener_arn = aws_lb_listener.http.arn
-  priority     = 100
-  action {
-    type = "fixed-response"
-    fixed_response {
-      content_type = "text/plain"
-      message_body = "API requests must be sent through the frontend tier"
-      status_code  = "404"
-    }
-  }
-  condition {
-    path_pattern {
-      values = ["/api/*", "/dav*", "/.well-known/caldav*"]
-    }
-  }
-}
-
-resource "aws_lb_listener" "internal" {
-  load_balancer_arn = aws_lb.internal.arn
-  port              = 8080
-  protocol          = "HTTP"
-
-  default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.backend.arn
   }
 }

@@ -53,6 +53,21 @@ output "s3_gateway_endpoint_id" {
   value       = module.network.s3_gateway_endpoint_id
 }
 
+output "cloudwatch_logs_endpoint_id" {
+  description = "Private interface endpoint used for instance log delivery."
+  value       = module.network.cloudwatch_logs_endpoint_id
+}
+
+output "frontend_log_group_name" {
+  description = "CloudWatch Logs group for frontend instance logs."
+  value       = module.monitoring.frontend_log_group_name
+}
+
+output "backend_log_group_name" {
+  description = "CloudWatch Logs group for backend instance logs."
+  value       = module.monitoring.backend_log_group_name
+}
+
 output "rds_security_group_id" {
   description = "Security group ID protecting the private RDS instance."
   value       = module.security.rds_security_group_id

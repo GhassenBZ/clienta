@@ -12,8 +12,9 @@ Record one entry for every lab session in which Terraform is applied.
 2. Run `terraform plan` and review the resource list.
 3. Apply only after confirming the plan and region.
 4. Test the resources needed for the session.
-5. Run the destroy plan before the lab expires.
-6. Apply the destroy plan.
-7. Confirm that no unexpected `vikunja-*` resources remain in the AWS console.
+5. Confirm CloudWatch log delivery and alarm status, and verify there is no SSH ingress.
+6. Run the destroy plan before the lab expires.
+7. Apply the destroy plan.
+8. Confirm that no unexpected `vikunja-*` resources remain in the AWS console, including the Logs interface endpoint and log groups.
 
 Never delete Terraform state before destroying the resources it tracks. Never commit state files, plans, credentials, or `.terraform/` to Git.

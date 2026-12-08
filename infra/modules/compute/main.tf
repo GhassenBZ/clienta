@@ -46,6 +46,53 @@ resource "aws_launch_template" "frontend" {
               trap 'status=$?; echo "Vikunja frontend bootstrap failed with status $status"; exit "$status"' ERR
 
               mkdir -p /opt/vikunja/frontend /var/www/vikunja
+              aws s3 cp "s3://${var.artifact_bucket_name}/${var.cloudwatch_agent_key}" /tmp/amazon-cloudwatch-agent.rpm --region us-east-1
+              echo "${var.cloudwatch_agent_sha256}  /tmp/amazon-cloudwatch-agent.rpm" | sha256sum --check
+              rpm -U --replacepkgs /tmp/amazon-cloudwatch-agent.rpm
+              mkdir -p /opt/aws/amazon-cloudwatch-agent/etc
+              cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'CWAGENT'
+              {
+                "agent": {
+                  "region": "us-east-1",
+                  "run_as_user": "root"
+                },
+                "logs": {
+                  "logs_collected": {
+                    "files": {
+                      "collect_list": [
+                        {
+                          "file_path": "/var/log/nginx/access.log",
+                          "log_group_name": "${var.frontend_log_group_name}",
+                          "log_stream_name": "{instance_id}/nginx-access",
+                          "timezone": "UTC"
+                        },
+                        {
+                          "file_path": "/var/log/nginx/error.log",
+                          "log_group_name": "${var.frontend_log_group_name}",
+                          "log_stream_name": "{instance_id}/nginx-error",
+                          "timezone": "UTC"
+                        },
+                        {
+                          "file_path": "/var/log/vikunja-frontend-bootstrap.log",
+                          "log_group_name": "${var.frontend_log_group_name}",
+                          "log_stream_name": "{instance_id}/bootstrap",
+                          "timezone": "UTC"
+                        }
+                      ]
+                    },
+                    "journald": {
+                      "collect_list": [
+                        {
+                          "units": ["nginx.service", "cloud-init.service", "cloud-final.service"],
+                          "log_group_name": "${var.frontend_log_group_name}",
+                          "log_stream_name": "{instance_id}/systemd"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+              CWAGENT
               aws s3 cp "s3://${var.artifact_bucket_name}/${var.frontend_bundle_key}" /tmp/vikunja-frontend.tar.gz --region us-east-1
               echo "${var.frontend_bundle_sha256}  /tmp/vikunja-frontend.tar.gz" | sha256sum --check
               tar -xzf /tmp/vikunja-frontend.tar.gz -C /opt/vikunja/frontend
@@ -56,6 +103,8 @@ resource "aws_launch_template" "frontend" {
               nginx -t
               systemctl daemon-reload
               systemctl enable --now nginx.service
+              systemctl enable amazon-cloudwatch-agent.service
+              /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json -s
               rm -f /tmp/vikunja-frontend.tar.gz
               EOF
   )
@@ -102,6 +151,31 @@ resource "aws_launch_template" "backend" {
 
               useradd --system --user-group --home-dir /var/lib/vikunja --create-home --shell /sbin/nologin vikunja
               mkdir -p /opt/vikunja /etc/vikunja /var/lib/vikunja/files
+              aws s3 cp "s3://${var.artifact_bucket_name}/${var.cloudwatch_agent_key}" /tmp/amazon-cloudwatch-agent.rpm --region us-east-1
+              echo "${var.cloudwatch_agent_sha256}  /tmp/amazon-cloudwatch-agent.rpm" | sha256sum --check
+              rpm -U --replacepkgs /tmp/amazon-cloudwatch-agent.rpm
+              mkdir -p /opt/aws/amazon-cloudwatch-agent/etc
+              cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'CWAGENT'
+              {
+                "agent": {
+                  "region": "us-east-1",
+                  "run_as_user": "root"
+                },
+                "logs": {
+                  "logs_collected": {
+                    "journald": {
+                      "collect_list": [
+                        {
+                          "units": ["vikunja.service", "vikunja-seed.service", "cloud-init.service", "cloud-final.service"],
+                          "log_group_name": "${var.backend_log_group_name}",
+                          "log_stream_name": "{instance_id}/systemd"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+              CWAGENT
               aws s3 cp "s3://${var.artifact_bucket_name}/${var.backend_bundle_key}" /tmp/vikunja-backend.tar.gz --region us-east-1
               echo "${var.backend_bundle_sha256}  /tmp/vikunja-backend.tar.gz" | sha256sum --check
               aws s3 cp "s3://${var.artifact_bucket_name}/${var.runtime_config_key}" /etc/vikunja/config.yml --region us-east-1
@@ -156,6 +230,8 @@ resource "aws_launch_template" "backend" {
 
               systemctl daemon-reload
               systemctl enable --now vikunja.service vikunja-seed.service
+              systemctl enable amazon-cloudwatch-agent.service
+              /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -c file:/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json -s
               rm -f /tmp/vikunja-backend.tar.gz
               EOF
   )

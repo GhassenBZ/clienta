@@ -7,17 +7,21 @@ $frontendStageDir = Join-Path $buildDir "vikunja-frontend-stage"
 $releaseDir = Join-Path $buildDir "vikunja-release"
 $sourceDir = Join-Path $buildDir "vikunja-source"
 $nginxRpmDir = Join-Path $buildDir "nginx-rpm"
+$cloudwatchAgentDir = Join-Path $buildDir "cloudwatch-agent"
 $backendArchivePath = Join-Path $buildDir "vikunja-backend.tar.gz"
 $frontendArchivePath = Join-Path $buildDir "vikunja-frontend.tar.gz"
 $releaseArchive = Join-Path $buildDir "vikunja-v2.8.0-linux-amd64-full.zip"
 $sourceArchive = Join-Path $buildDir "vikunja-v2.8.0-source.zip"
 $nginxRpmArchive = Join-Path $nginxRpmDir "nginx-1.28.2-1.amzn2023.ngx.x86_64.rpm"
+$cloudwatchAgentRpm = Join-Path $cloudwatchAgentDir "amazon-cloudwatch-agent.rpm"
 $releaseUrl = "https://github.com/go-vikunja/vikunja/releases/download/v2.8.0/vikunja-v2.8.0-linux-amd64-full.zip"
 $sourceUrl = "https://github.com/go-vikunja/vikunja/archive/refs/tags/v2.8.0.zip"
 $releaseSha256 = "0b6ba2934bd432eefaa4209b0f96d20b7f7cd7f7be0269dd79071979c4363423"
 $sourceSha256 = "59ac49e27ab346d07c5db324083d16392e8de338486dd32d26a008f40653e4f8"
 $nginxUrl = "https://nginx.org/packages/amzn/2023/x86_64/RPMS/nginx-1.28.2-1.amzn2023.ngx.x86_64.rpm"
 $nginxSha256 = "1d5cbc8ebf854232f758d467ba46c91f59bd5d779534cb30ef2f2b173a418c66"
+$cloudwatchAgentUrl = "https://amazoncloudwatch-agent-us-east-1.s3.us-east-1.amazonaws.com/amazon_linux/amd64/latest/amazon-cloudwatch-agent.rpm"
+$cloudwatchAgentSha256 = "e14a34b5604d922d75ae93e61ce592ab4fc44c0d4cec178fd8814432295c602c"
 
 function Get-Pin {
     param(
@@ -70,7 +74,8 @@ foreach ($path in @(
         $frontendStageDir,
         $releaseDir,
         $sourceDir,
-        $nginxRpmDir
+        $nginxRpmDir,
+        $cloudwatchAgentDir
     )) {
     if (Test-Path -LiteralPath $path) {
         Remove-Item -LiteralPath $path -Recurse -Force
@@ -141,6 +146,13 @@ Invoke-WebRequest -Uri $nginxUrl -OutFile $nginxRpmArchive -UseBasicParsing
 $actualNginxSha256 = (Get-FileHash -LiteralPath $nginxRpmArchive -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($actualNginxSha256 -ne $nginxSha256) {
     throw "Nginx RPM checksum mismatch: expected $nginxSha256, received $actualNginxSha256."
+}
+
+New-Item -ItemType Directory -Path $cloudwatchAgentDir -Force | Out-Null
+Invoke-WebRequest -Uri $cloudwatchAgentUrl -OutFile $cloudwatchAgentRpm -UseBasicParsing
+$actualCloudwatchAgentSha256 = (Get-FileHash -LiteralPath $cloudwatchAgentRpm -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actualCloudwatchAgentSha256 -ne $cloudwatchAgentSha256) {
+    throw "CloudWatch agent RPM checksum mismatch: expected $cloudwatchAgentSha256, received $actualCloudwatchAgentSha256."
 }
 
 New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
@@ -279,6 +291,8 @@ Write-Output "Frontend bundle SHA-256: $frontendBundleHash"
 Write-Output "Vikunja release SHA-256: $releaseSha256"
 Write-Output "Vikunja source SHA-256: $sourceSha256"
 Write-Output "Nginx RPM SHA-256: $nginxSha256"
+Write-Output "CloudWatch agent RPM: $cloudwatchAgentRpm"
+Write-Output "CloudWatch agent RPM SHA-256: $cloudwatchAgentSha256"
 
 foreach ($path in @($releaseArchive, $sourceArchive, $backendStageDir, $frontendStageDir, $releaseDir, $sourceDir, $nginxRpmDir, $patchedBinary)) {
     Remove-Item -LiteralPath $path -Recurse -Force

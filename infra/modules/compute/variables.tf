@@ -33,6 +33,26 @@ variable "backend_bundle_key" {
   type        = string
 }
 
+variable "cloudwatch_agent_key" {
+  description = "S3 object key for the checksum-pinned CloudWatch agent RPM."
+  type        = string
+}
+
+variable "cloudwatch_agent_sha256" {
+  description = "SHA-256 of the CloudWatch agent RPM."
+  type        = string
+}
+
+variable "frontend_log_group_name" {
+  description = "CloudWatch Logs group for frontend instance logs."
+  type        = string
+}
+
+variable "backend_log_group_name" {
+  description = "CloudWatch Logs group for backend instance logs."
+  type        = string
+}
+
 variable "runtime_config_key" {
   description = "S3 object key for the private Vikunja runtime configuration."
   type        = string

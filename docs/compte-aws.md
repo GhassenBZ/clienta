@@ -19,6 +19,8 @@ The credentials are temporary and include an access key, secret key, and session
 
 The lab baseline uses small resources and the fixed `vikunja` prefix. Before applying, review the plan and confirm the current AWS region is `us-east-1`.
 
+The CloudWatch Logs interface endpoint has an hourly cost while provisioned. Log ingestion, seven-day storage, dashboards, alarms, RDS backups, snapshots, and S3 object versions may also incur charges. The Academy instance profile is externally managed; check that it permits CloudWatch Logs stream creation and writes before expecting centralized logs.
+
 At the end of the session:
 
 ```powershell

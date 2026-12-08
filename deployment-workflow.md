@@ -10,7 +10,7 @@ Vikunja has three main parts:
 - the Vikunja API and application backend;
 - MySQL RDS, which stores accounts, projects, tasks, and application records.
 
-The public Application Load Balancer (ALB) receives browser traffic. It sends static page and asset requests to the frontend instances and API requests to the backend instances.
+The public Application Load Balancer (ALB) sends all browser traffic to the frontend instances. Frontend Nginx serves static pages and proxies API and CalDAV requests to a private internal ALB, which reaches the backend instances.
 
 ## 1. Prepare the application locally
 
@@ -19,7 +19,7 @@ The `scripts/package-app.ps1` script prepares the deployment:
 1. Downloads the pinned Vikunja v2.8.0 server release.
 2. Downloads the pinned Vikunja v2.8.0 source archive.
 3. Verifies both downloads against fixed SHA-256 checksums.
-4. Downloads a pinned Nginx 1.28.2 RPM for Amazon Linux 2023.
+4. Downloads a pinned Nginx 1.28.2 RPM and checksum-pinned CloudWatch Agent RPM.
 5. Installs the frontend dependencies and builds the Vikunja browser frontend.
 6. Packages the static frontend, Nginx RPM, and Nginx configuration.
 7. Packages the Vikunja server binary and demo seeding assets.
@@ -28,6 +28,7 @@ The process creates:
 
 - `build/vikunja-frontend.tar.gz`
 - `build/vikunja-backend.tar.gz`
+- `build/cloudwatch-agent/amazon-cloudwatch-agent.rpm`
 
 The frontend bundle contains:
 
@@ -50,6 +51,7 @@ Terraform creates a private, encrypted S3 artifact bucket. It uploads:
 
 - `vikunja-frontend.tar.gz`;
 - `vikunja-backend.tar.gz`;
+- `amazon-cloudwatch-agent.rpm`;
 - `vikunja-runtime.json`, containing database connection settings and a derived Vikunja signing secret.
 
 S3 acts as a controlled handoff between the workstation and EC2. It is not Vikunja's uploaded-file storage in the current implementation.
@@ -75,22 +77,16 @@ Terraform creates:
 - separate frontend and backend Auto Scaling groups;
 - MySQL RDS;
 - security groups;
-- an S3 gateway endpoint.
+- an S3 gateway endpoint and a private CloudWatch Logs interface endpoint;
+- CloudWatch log groups, a dashboard, two ASG CPU alarms, and two ALB target-4xx alarms.
 
 Both ASGs currently have a minimum and desired capacity of two and a maximum of four. Frontend and backend instances have no public IP addresses.
 
 ## 4. Send browser traffic through the ALB
 
-The public HTTP ALB accepts traffic on port 80.
+The public HTTP ALB accepts traffic on port 80 and forwards all paths to the Nginx frontend target group. Nginx serves the single-page frontend and proxies `/api/*`, `/dav*`, and `/.well-known/caldav*` to the private internal ALB. There is no public listener rule that sends API requests directly to backend instances or rejects them before Nginx.
 
-It routes:
-
-- `/` and static asset paths to Nginx frontend instances;
-- `/api/*` to the Vikunja backend instances;
-- `/dav*` to the Vikunja backend instances;
-- `/.well-known/caldav*` to the Vikunja backend instances.
-
-Frontend API calls retain the same browser origin, allowing the ALB to distinguish frontend pages from backend API requests.
+Structured Nginx access records include an opaque request ID, URI path without query parameters, status, upstream address/status, and request timing. The request ID is forwarded upstream to support correlation.
 
 ## 5. Boot the frontend tier
 
@@ -103,6 +99,7 @@ When an Auto Scaling Group launches a frontend instance:
 5. The pinned Nginx RPM is installed locally.
 6. Nginx configuration is copied to `/etc/nginx/nginx.conf`.
 7. `nginx.service` is enabled and started.
+8. The CloudWatch Agent starts after Nginx is available and ships Nginx/bootstrap logs plus selected systemd journal units to the frontend log group.
 
 Nginx serves static files and returns HTTP 200 from `/health` for ALB health checks. It also falls back to `index.html` for browser routes used by the single-page frontend.
 
@@ -117,8 +114,9 @@ When the backend Auto Scaling Group launches an instance:
 5. The runtime configuration is also checksum-verified.
 6. Systemd starts Vikunja on port 8080.
 7. The demo seed service starts after Vikunja becomes available.
+8. The CloudWatch Agent ships Vikunja, seed-service, cloud-init, and bootstrap journal logs to the backend log group.
 
-The backend security group permits MySQL traffic only from backend instances to RDS.
+Security groups have no SSH ingress and restrict paths to the documented tier ports, subnet CIDRs, the regional S3 prefix list, and the CloudWatch Logs endpoint. RDS accepts MySQL only from backend subnet CIDRs. See [L6 operations](docs/l6-operations.md) for the full rule-by-rule rationale and the subnet-isolation constraint.
 
 ## 7. Populate and use the database
 
@@ -207,4 +205,20 @@ Terraform provides:
 - no static S3 access credentials.
 
 For this project, S3 with an instance-role-compatible Vikunja build is the cleanest solution. EFS is the simpler no-code-change fallback. The official binary alone cannot provide instance-role S3 access in v2.8.0.
+
+## 9. Verify L6 controls and diagnose proxy failures
+
+The frontend and backend CPU alarms are configured for ASG-average CPU above 80% for two five-minute periods. Two additional ALB target-4xx alarms are designed for a live API probe and recovery. After applying Terraform, verify that both log groups receive events, then run:
+
+Use the read-only Boto3 audit and log helper:
+
+```powershell
+.\scripts\trigger-l6-alarms.ps1 -AlbDnsName (terraform -chdir=infra output -raw alb_dns_name)
+python -m pip install -r scripts/requirements-ops.txt
+.\scripts\run-l6-audit.ps1 -Profile default
+.\scripts\export-l6-security-groups.ps1 -Profile default
+.\scripts\collect-l6-diagnostics.ps1 -SinceMinutes 30
+```
+
+The AWS Academy instance profile is externally managed. Confirm it permits CloudWatch Logs stream creation and writes, and redact sensitive or user-identifying output before sharing diagnostics. For secret scanning and Git-history checks, follow [L6 operations](docs/l6-operations.md).
 
