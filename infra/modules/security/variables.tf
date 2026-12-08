@@ -3,12 +3,27 @@ variable "vpc_id" {
   type        = string
 }
 
-variable "alb_security_group_id" {
-  description = "Security group ID used by the public application load balancer."
-  type        = string
+variable "public_subnet_cidrs" {
+  description = "Public subnet CIDRs containing only internet-facing ALB nodes."
+  type        = list(string)
 }
 
-variable "internal_alb_security_group_id" {
-  description = "Security group ID used by the internal API load balancer."
+variable "private_app_subnet_cidrs" {
+  description = "Private frontend subnet CIDRs containing frontend and internal ALB nodes."
+  type        = list(string)
+}
+
+variable "private_backend_subnet_cidrs" {
+  description = "Private backend subnet CIDRs containing Vikunja API instances."
+  type        = list(string)
+}
+
+variable "private_data_subnet_cidrs" {
+  description = "Private data subnet CIDRs containing the RDS instance."
+  type        = list(string)
+}
+
+variable "s3_prefix_list_id" {
+  description = "Regional S3 prefix list used to restrict application-tier egress."
   type        = string
 }

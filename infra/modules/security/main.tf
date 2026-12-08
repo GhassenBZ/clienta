@@ -4,18 +4,35 @@ resource "aws_security_group" "frontend" {
   vpc_id      = var.vpc_id
 
   ingress {
-    description     = "Allow HTTP traffic from the ALB"
-    from_port       = 80
-    to_port         = 80
-    protocol        = "tcp"
-    security_groups = [var.alb_security_group_id]
+    description = "Allow HTTP from public ALB subnet addresses"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = var.public_subnet_cidrs
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    description = "Proxy API and CalDAV requests to the internal ALB subnets"
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = var.private_app_subnet_cidrs
+  }
+
+  egress {
+    description     = "Download application artifacts from the S3 gateway endpoint"
+    from_port       = 443
+    to_port         = 443
+    protocol        = "tcp"
+    prefix_list_ids = [var.s3_prefix_list_id]
+  }
+
+  egress {
+    description = "Deliver logs to the private CloudWatch Logs endpoint subnet"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = var.private_app_subnet_cidrs
   }
 
   tags = {
@@ -30,26 +47,35 @@ resource "aws_security_group" "backend" {
   vpc_id      = var.vpc_id
 
   ingress {
-    description     = "Allow API traffic from the internal ALB"
-    from_port       = 8080
-    to_port         = 8080
-    protocol        = "tcp"
-    security_groups = [var.internal_alb_security_group_id]
-  }
-
-  ingress {
-    description = "Allow SSH from the VPC"
-    from_port   = 22
-    to_port     = 22
+    description = "Allow API traffic from internal ALB addresses in frontend subnets"
+    from_port   = 8080
+    to_port     = 8080
     protocol    = "tcp"
-    cidr_blocks = ["10.0.0.0/16"]
+    cidr_blocks = var.private_app_subnet_cidrs
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    description     = "Access Vikunja upload and runtime objects through the S3 gateway endpoint"
+    from_port       = 443
+    to_port         = 443
+    protocol        = "tcp"
+    prefix_list_ids = [var.s3_prefix_list_id]
+  }
+
+  egress {
+    description = "Deliver logs to the private CloudWatch Logs endpoint subnet"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = var.private_app_subnet_cidrs
+  }
+
+  egress {
+    description = "Connect to MySQL only in private data subnets"
+    from_port   = 3306
+    to_port     = 3306
+    protocol    = "tcp"
+    cidr_blocks = var.private_data_subnet_cidrs
   }
 
   tags = {
@@ -64,12 +90,14 @@ resource "aws_security_group" "rds" {
   vpc_id      = var.vpc_id
 
   ingress {
-    description     = "MySQL from Vikunja API instances"
-    from_port       = 3306
-    to_port         = 3306
-    protocol        = "tcp"
-    security_groups = [aws_security_group.backend.id]
+    description = "MySQL only from backend subnet addresses"
+    from_port   = 3306
+    to_port     = 3306
+    protocol    = "tcp"
+    cidr_blocks = var.private_backend_subnet_cidrs
   }
+
+  egress = []
 
   tags = {
     Name    = "vikunja-rds-sg"

@@ -11,7 +11,7 @@ terraform -chdir=infra init -backend=false
 terraform -chdir=infra validate
 ```
 
-The PowerShell package script requires `tar.exe`, Node.js 24 or newer, pnpm 12.16.1, and workstation internet access. It verifies pinned SHA-256 digests for the official Vikunja v2.8.0 Linux x86_64 server release and source archive, builds the frontend, and creates `build\vikunja-frontend.tar.gz` and `build\vikunja-backend.tar.gz`.
+The PowerShell package script requires `tar.exe`, Go 1.27 or newer, Node.js 24 or newer, pnpm 12.16.1, and workstation internet access. It verifies pinned SHA-256 digests for the official Vikunja v2.8.0 Linux x86_64 server release and source archive, Nginx RPM, and CloudWatch Agent RPM, builds the frontend/backend bundles, and downloads the agent artifact.
 
 ## Apply
 
@@ -27,9 +27,11 @@ terraform -chdir=infra output
 
 Terraform prompts for the sensitive RDS password. Use at least 16 characters, and keep Terraform state and plan files private.
 
-Review the plan for the VPC, public, private frontend, private backend, and private data subnets, route tables and internet gateway, public and internal ALBs, frontend/backend target groups, health checks, tier and RDS security groups, private S3 buckets and bundle/runtime objects, S3 gateway endpoint, two multi-AZ ASGs, and private MySQL RDS. Confirm each ASG has a minimum/desired capacity of two and a maximum of four, and review the associated cost. Confirm the RDS security group allows TCP/3306 only from the backend security group. Confirm the buckets block public access and the instance tiers use the existing `LabInstanceProfile` only for their required objects.
+Review the plan for the VPC, public, private frontend, private backend, and private data subnets, route tables and internet gateway, public and internal ALBs, frontend/backend target groups, health checks, tier and RDS security groups, private S3 buckets and bundle/runtime/agent objects, S3 and CloudWatch Logs endpoints, log groups/dashboard/alarms, two multi-AZ ASGs, and private MySQL RDS. Confirm each ASG has a minimum/desired capacity of two and a maximum of four, and review the associated cost. Confirm there is no SSH or public API fallback, and check the rule justifications in [l6-operations.md](./l6-operations.md). RDS accepts TCP/3306 only from backend subnet CIDRs. Confirm the buckets block public access and the instance tiers use the existing `LabInstanceProfile` only for their required objects.
 
 Frontend instances in private frontend subnets download and serve the static bundle through Nginx. Backend instances in private backend subnets download the API bundle and runtime configuration, start Vikunja on port 8080, and run the seeder that creates actual demo accounts and shared project data in RDS. Public registration is enabled. The public ALB serves frontend traffic, while frontend Nginx proxies API and CalDAV paths to the private internal ALB. The backend health check calls `/api/v1/info`; no NAT route is used. User uploads are stored in a separate private S3 bucket.
+
+After applying, confirm that both CloudWatch log groups receive new events and that the external Academy role can write Logs events. Use `.\scripts\trigger-l6-alarms.ps1 -AlbDnsName (terraform -chdir=infra output -raw alb_dns_name)` to trigger both ALB 4xx alarms from a real API request and observe recovery without SSH. Run the Boto3 read-only audit and review the all-ref Gitleaks scan warning for the historical temporary Word lock file before treating secret verification as complete.
 
 ## Destroy
 

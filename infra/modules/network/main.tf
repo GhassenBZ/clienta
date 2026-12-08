@@ -2,6 +2,10 @@ data "aws_availability_zones" "available" {
   state = "available"
 }
 
+data "aws_prefix_list" "s3" {
+  name = "com.amazonaws.us-east-1.s3"
+}
+
 resource "aws_vpc" "main" {
   cidr_block           = "10.0.0.0/16"
   enable_dns_support   = true
@@ -150,6 +154,7 @@ resource "aws_vpc_endpoint" "s3" {
         Resource = [
           "${var.artifact_bucket_arn}/vikunja-frontend.tar.gz",
           "${var.artifact_bucket_arn}/vikunja-backend.tar.gz",
+          "${var.artifact_bucket_arn}/amazon-cloudwatch-agent.rpm",
           "${var.artifact_bucket_arn}/vikunja-runtime.json",
         ]
       },
@@ -172,6 +177,43 @@ resource "aws_vpc_endpoint" "s3" {
   }
 }
 
+resource "aws_security_group" "cloudwatch_logs_endpoint" {
+  name        = "vikunja-cloudwatch-logs-endpoint-sg"
+  description = "HTTPS access to the private CloudWatch Logs endpoint"
+  vpc_id      = aws_vpc.main.id
+  egress      = []
+
+  ingress {
+    description = "Allow CloudWatch Agent HTTPS from frontend and backend subnets"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = concat(
+      aws_subnet.private_app[*].cidr_block,
+      aws_subnet.private_backend[*].cidr_block
+    )
+  }
+
+  tags = {
+    Name    = "vikunja-cloudwatch-logs-endpoint-sg"
+    Project = "vikunja"
+  }
+}
+
+resource "aws_vpc_endpoint" "cloudwatch_logs" {
+  vpc_id              = aws_vpc.main.id
+  service_name        = "com.amazonaws.us-east-1.logs"
+  vpc_endpoint_type   = "Interface"
+  subnet_ids          = aws_subnet.private_app[*].id
+  security_group_ids  = [aws_security_group.cloudwatch_logs_endpoint.id]
+  private_dns_enabled = true
+
+  tags = {
+    Name    = "vikunja-cloudwatch-logs-endpoint"
+    Project = "vikunja"
+  }
+}
+
 resource "aws_security_group" "alb" {
   name        = "vikunja-alb-sg"
   description = "Public ALB security group"
@@ -185,10 +227,11 @@ resource "aws_security_group" "alb" {
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    description = "Forward HTTP only to frontend subnet addresses"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = aws_subnet.private_app[*].cidr_block
   }
 
   tags = {
@@ -203,18 +246,19 @@ resource "aws_security_group" "internal_alb" {
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description = "Allow API traffic from private frontend subnets"
+    description = "Accept API requests from the frontend application subnets"
     from_port   = 8080
     to_port     = 8080
     protocol    = "tcp"
-    cidr_blocks = ["10.0.11.0/24", "10.0.12.0/24"]
+    cidr_blocks = aws_subnet.private_app[*].cidr_block
   }
 
   egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
+    description = "Forward API requests only to backend subnet addresses"
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = aws_subnet.private_backend[*].cidr_block
   }
 
   tags = {
@@ -280,6 +324,10 @@ resource "aws_lb_target_group" "backend" {
     matcher             = "200"
   }
 
+  tags = {
+    Name    = "vikunja-backend-tg"
+    Project = "vikunja"
+  }
 }
 
 resource "aws_lb" "internal" {

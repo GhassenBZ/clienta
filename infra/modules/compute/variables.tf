@@ -38,6 +38,26 @@ variable "runtime_config_key" {
   type        = string
 }
 
+variable "cloudwatch_agent_key" {
+  description = "S3 object key for the checksum-pinned CloudWatch agent RPM."
+  type        = string
+}
+
+variable "cloudwatch_agent_sha256" {
+  description = "SHA-256 of the CloudWatch agent RPM."
+  type        = string
+}
+
+variable "frontend_log_group_name" {
+  description = "CloudWatch Logs group for frontend instance logs."
+  type        = string
+}
+
+variable "backend_log_group_name" {
+  description = "CloudWatch Logs group for backend instance logs."
+  type        = string
+}
+
 variable "frontend_bundle_sha256" {
   description = "SHA-256 of the static frontend bundle, used to roll out bundle changes."
   type        = string
